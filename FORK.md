@@ -15,6 +15,12 @@ Fork von [WP YouTube Lyte](https://wordpress.org/plugins/wp-youtube-lyte/) von F
 
 Beim Übernehmen neuer Upstream-Stände diese Tabelle mitpflegen.
 
+## Releases
+
+Für jede neue `Version:` im Plugin-Header legt der Workflow `.github/workflows/release-zip.yml` automatisch ein Release `v<Version>`
+mit installierbarem ZIP an. Das jeweils neueste liegt immer unter
+https://github.com/sotzny/wp-youtube-lyte/releases/latest/download/wp-youtube-lyte.zip
+
 ## Änderungen gegenüber Upstream
 
 **Keine Updates von WordPress.org.** Der Header `Update URI` zeigt auf dieses Repo, zusätzlich entfernen zwei Filter

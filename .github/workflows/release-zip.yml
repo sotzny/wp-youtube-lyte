@@ -1,0 +1,63 @@
+name: Release-ZIP
+
+# Legt für jede neue Plugin-Version (Header "Version:" in wp-youtube-lyte.php) ein GitHub-Release
+# mit installierbarem wp-youtube-lyte.zip an. Der Ordner im ZIP heißt wp-youtube-lyte, damit
+# WordPress das vorhandene Plugin ersetzt statt ein zweites anzulegen.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - wp-youtube-lyte.php
+      - .github/workflows/release-zip.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-zip
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version lesen
+        id: version
+        run: |
+          version=$(sed -n 's/^Version:[[:space:]]*//p' wp-youtube-lyte.php | head -n 1 | tr -d '\r')
+          if ! printf '%s' "$version" | grep -Eq '^[0-9A-Za-z][0-9A-Za-z.+-]*$'; then
+            echo "Keine gültige Version im Plugin-Header gefunden: '$version'"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release v$version gibt es schon, nichts zu tun."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: ZIP bauen
+        if: steps.version.outputs.exists == 'false'
+        run: |
+          git archive --format=zip --prefix=wp-youtube-lyte/ -o wp-youtube-lyte.zip HEAD -- . \
+            ':!.github' ':!.gitignore' ':!.gitattributes' \
+            ':!tmp-wp-youtube-lyte.pot' ':!tmp-wp-youtube-lyte-readme.pot'
+          unzip -l wp-youtube-lyte.zip
+
+      - name: Release anlegen
+        if: steps.version.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v$VERSION" wp-youtube-lyte.zip \
+            --target "$GITHUB_SHA" \
+            --title "$VERSION" \
+            --notes "Installierbares Plugin-ZIP: im WordPress-Backend unter Plugins → Plugin hochladen auswählen und die vorhandene Version ersetzen lassen. Änderungen siehe FORK.md."
