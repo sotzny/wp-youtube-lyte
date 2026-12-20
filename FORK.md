@@ -76,4 +76,4 @@ Beim Übernehmen neuer Upstream-Stände diese Tabelle mitpflegen.
 - Bei aktivem lokalen Thumbnail-Cache kann weiterhin jeder für beliebige Video-IDs Thumbnails anfordern, die dann abgelegt werden.
   Wirklich schließen lässt sich das nur mit signierten Proxy-URLs oder einem Rate-Limit am Webserver für `lyteCache.php`.
 - Die Einstellungsseite lädt ein Banner von `misc.optimizingmatters.com` und einen Feed von Feedburner (durch `wp_kses_post` gefiltert).
-  Abschalten: `add_filter( 'wp-youtube-lyte_settingsscreen_remotehttp', '__return_false' );`
+  Abschalten über die Filter `wp-youtube-lyte_settingsscreen_remotehttp` (Banner, Partner-Tab) und `lyte_settingsscreen_remotehttp` (Feed), jeweils mit `__return_false`.
