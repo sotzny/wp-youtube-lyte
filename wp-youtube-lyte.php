@@ -4,7 +4,8 @@ Plugin Name: WP YouTube Lyte
 Plugin URI: http://blog.futtta.be/wp-youtube-lyte/
 Description: Lite and accessible YouTube audio and video embedding.
 Author: Frank Goossens (futtta)
-Version: 1.7.33-github
+Version: 1.7.33-sotzny.1
+Update URI: https://github.com/sotzny/wp-youtube-lyte
 Author URI: http://blog.futtta.be/
 Text Domain: wp-youtube-lyte
 */
@@ -14,7 +15,7 @@ Text Domain: wp-youtube-lyte
 if ( ! defined( 'ABSPATH' ) ) exit;
 
 $debug           = false;
-$lyte_version    = '1.7.33-github';
+$lyte_version    = '1.7.33-sotzny.1';
 $lyte_db_version = get_option( 'lyte_version', 'none' );
 
 /** have we updated? */
@@ -44,6 +45,10 @@ if ($lyte_db_version !== $lyte_version) {
             lyte_mv_cache();
             break;
     }
+    // fork: the cache index can grow big, keep it out of the autoloaded options.
+    if ( function_exists( 'wp_set_option_autoload' ) ) {
+        wp_set_option_autoload( 'lyte_cache_index', false );
+    }
     update_option( 'lyte_version', $lyte_version );
     $lyte_db_version = $lyte_version;
 }
@@ -60,6 +65,27 @@ if (!$debug) {
     $wyl_file_lazyload = 'bg-image-layzload.js';
     lyte_rm_cache();
 }
+
+/**
+ * fork: never take (auto-)updates from wordpress.org, they would overwrite this fork.
+ * The "Update URI" plugin header does the same on WordPress 5.8+, this is the safety net.
+ */
+function lyte_fork_block_wporg_update( $transient ) {
+    $_lyte_plugin = plugin_basename( __FILE__ );
+    if ( is_object( $transient ) && isset( $transient->response[ $_lyte_plugin ] ) ) {
+        unset( $transient->response[ $_lyte_plugin ] );
+    }
+    return $transient;
+}
+add_filter( 'site_transient_update_plugins', 'lyte_fork_block_wporg_update' );
+
+function lyte_fork_block_auto_update( $update, $item ) {
+    if ( is_object( $item ) && isset( $item->plugin ) && $item->plugin === plugin_basename( __FILE__ ) ) {
+        return false;
+    }
+    return $update;
+}
+add_filter( 'auto_update_plugin', 'lyte_fork_block_auto_update', 10, 2 );
 
 /** get includes */
 require_once( dirname( __FILE__ ) . '/widget.php' );
@@ -259,7 +285,7 @@ function lyte_parse( $the_content, $doExcerpt = false ) {
                 }
                 $thumbUrl = $lyteSettings['scheme'] . '://i.ytimg.com/vi/' . $vid . '/0.jpg';
                 if ( get_option( 'lyte_local_thumb', '0' ) === '1' ) {
-                        $thumbUrl = plugins_url( 'lyteCache.php?origThumbUrl=' . urlencode($thumbUrl) , __FILE__   );
+                        $thumbUrl = lyte_local_thumb_url( $thumbUrl );
                 }
                 $thumbUrl = apply_filters( 'lyte_match_thumburl', $thumbUrl, $vid );
                 $noscript = '<noscript><a href="' . $lyteSettings['scheme'] . '://youtu.be/' . $vid . '" rel="nofollow"><img src="' . $thumbUrl . '" alt="" width="' . $lyteSettings[2] . '" height="' . $NSimgHeight . '" />' . $noscript_post . '</a></noscript>';
@@ -325,7 +351,7 @@ function lyte_parse( $the_content, $doExcerpt = false ) {
 
             // do we have to serve the thumbnail from local cache?
             if ( get_option( 'lyte_local_thumb', '0' ) === '1' ) {
-                $thumbUrl = plugins_url( 'lyteCache.php?origThumbUrl=' . urlencode( $thumbUrl ) , __FILE__  );
+                $thumbUrl = lyte_local_thumb_url( $thumbUrl );
             }
 
             /** API: filter hook to override thumbnail URL */
@@ -393,9 +419,17 @@ function lyte_parse( $the_content, $doExcerpt = false ) {
 
         // update lyte_cache_index
         if ( ( is_array( $toCache_index ) ) && ( ! empty( $toCache_index ) ) ) {
-            $lyte_cache          = json_decode( get_option( 'lyte_cache_index' ), true );
-            $lyte_cache[$postID] = $toCache_index;
-            update_option( 'lyte_cache_index', json_encode( $lyte_cache ) );
+            $lyte_cache = json_decode( (string) get_option( 'lyte_cache_index' ), true );
+            if ( ! is_array( $lyte_cache ) ) {
+                $lyte_cache = array();
+            }
+            $_known_keys  = ( isset( $lyte_cache[$postID] ) && is_array( $lyte_cache[$postID] ) ) ? array_values( $lyte_cache[$postID] ) : array();
+            $_merged_keys = array_values( array_unique( array_merge( $_known_keys, $toCache_index ) ) );
+            if ( $_merged_keys !== $_known_keys ) {
+                // fork: refreshed entries do not rewrite the (big) index, and it is not autoloaded.
+                $lyte_cache[$postID] = $_merged_keys;
+                update_option( 'lyte_cache_index', json_encode( $lyte_cache ), false );
+            }
         }
 
         if ( ! $lyte_feed ) {
@@ -416,31 +450,35 @@ function lyte_parse( $the_content, $doExcerpt = false ) {
     return $the_content;
 }
 
-function lyte_get_YT_resp( $vid, $playlist=false, $cachekey='', $apiTestKey='', $isWidget=false ) {
+function lyte_get_YT_resp( $vid, $playlist=false, $cachekey='', $apiTestKey='', $isWidget=false, $forceRefresh=false ) {
     /** logic to get video info from cache or get it from YouTube and set it */
     global $postID, $cachekey, $toCache_index;
 
-    $_thisLyte = array();
-    $yt_error  = array();
+    $_thisLyte    = array();
+    $yt_error     = array();
+    $widget_cache = array();
 
     if ( $postID && empty( $apiTestKey ) && ! $isWidget ) {
         $cache_resp = get_post_meta( $postID, $cachekey, true );
         if ( ! empty( $cache_resp ) ) {
-            $_thisLyte = json_decode( gzuncompress( base64_decode( $cache_resp ) ), 1 );
+            $_thisLyte = lyte_decode_cache( $cache_resp );
         }
     } else if ( $isWidget ) {
         $cache_resp = get_option( 'lyte_widget_cache' );
         if ( ! empty( $cache_resp ) ) {
-            $widget_cache = json_decode( gzuncompress( base64_decode( $cache_resp ) ), 1 );
-            $_thisLyte    = $widget_cache[$vid];
+            $widget_cache = lyte_decode_cache( $cache_resp );
+            if ( isset( $widget_cache[$vid] ) && is_array( $widget_cache[$vid] ) ) {
+                $_thisLyte = $widget_cache[$vid];
+            }
         }
     }
 
     // set caching duration used to check if data is fresh enough, default max cachetime is 2 months.
     $_lyte_cache_gracetime    = apply_filters( 'lyte_ytapi_cache_gracetime', 2 * 30 * 24 * 60 * 60 );
     $_lyte_cache_time_expired = time() - $_lyte_cache_gracetime;
+    $_lyte_is_stale           = ( ! empty( $_thisLyte ) && apply_filters( 'lyte_ytapi_check_cache', true ) && ( ! isset( $_thisLyte['lyte_date_added'] ) || $_thisLyte['lyte_date_added'] < $_lyte_cache_time_expired ) );
 
-    if ( empty( $_thisLyte ) || ( apply_filters( 'lyte_ytapi_check_cache', true ) && $_thisLyte['lyte_date_added'] < $_lyte_cache_time_expired ) ) {
+    if ( $forceRefresh || empty( $_thisLyte ) || $_lyte_is_stale ) {
         // no result from cache or expired so fetch info from youtube
         // first get yt api key
         $lyte_yt_api_key = get_option('lyte_yt_api_key','');
@@ -463,7 +501,24 @@ function lyte_get_YT_resp( $vid, $playlist=false, $cachekey='', $apiTestKey='', 
             $_thisLyte['description']   = '';
             $_thisLyte['captions_data'] = 'false';
             return $_thisLyte;
+        }
+
+        if ( $_lyte_is_stale && ! $forceRefresh && $postID && ! $isWidget && empty( $apiTestKey ) && ! wp_doing_cron() && apply_filters( 'lyte_ytapi_async_refresh', true ) ) {
+            // fork: expired but usable data; serve it now and refresh in the background (WP-Cron).
+            $_lyte_refresh_args = array( (int) $postID, (string) $vid, (bool) $playlist );
+            if ( ! wp_next_scheduled( 'lyte_refresh_yt_cache', $_lyte_refresh_args ) ) {
+                wp_schedule_single_event( time() + 30, 'lyte_refresh_yt_cache', $_lyte_refresh_args );
+            }
+            $_lyte_do_fetch = false;
+        } else if ( empty( $apiTestKey ) && lyte_ytapi_in_backoff( $vid ) ) {
+            // fork: the API failed recently, do not ask again (and make the visitor wait) on every page view;
+            // whatever is in the cache (even if expired) is used below.
+            $_lyte_do_fetch = false;
         } else {
+            $_lyte_do_fetch = true;
+        }
+
+        if ( $_lyte_do_fetch ) {
             // v3, feeling somewhat lonely now v2 has gently been put to sleep
             $yt_api_base = 'https://www.googleapis.com/youtube/v3/';
 
@@ -474,56 +529,59 @@ function lyte_get_YT_resp( $vid, $playlist=false, $cachekey='', $apiTestKey='', 
                 // filter to allow extra data to be requested from YT API, eg. statistics (to get view count).
                 $yt_api_target = apply_filters( 'lyte_filter_ytapi_video_params', 'videos?part=id%2C+snippet%2C+contentDetails&id=' . $vid . '&key=' . $lyte_yt_api_key );
             }
-        }
 
-        $yt_api_url = $yt_api_base . $yt_api_target;
-        $yt_resp    = wp_remote_get( $yt_api_url, array(
-            'headers' => array(
-                'referer' => home_url()
+            $yt_api_url = $yt_api_base . $yt_api_target;
+            $yt_resp    = wp_remote_get( $yt_api_url, array(
+                // fork: short timeout while a visitor is waiting, more patience in cron or admin.
+                'timeout' => apply_filters( 'lyte_ytapi_timeout', ( wp_doing_cron() || is_admin() ) ? 10 : 3 ),
+                'headers' => array(
+                    'referer' => home_url()
+                    )
                 )
-            )
-        );
+            );
 
-        // check if we got through
-        if ( is_wp_error( $yt_resp ) ) {
-            $yt_error['code']      = 408;
-            $yt_error['reason']    = $yt_resp->get_error_message();
-            $yt_error['timestamp'] = strtotime('now');
-            if ( ! empty( $apiTestKey ) ) {
-                return $yt_error;
-            }
-        } else {
-            $yt_resp_array = (array) json_decode( wp_remote_retrieve_body( $yt_resp ), true );
-            if ( is_array( $yt_resp_array ) ) {
+            if ( is_wp_error( $yt_resp ) ) {
+                // did not get through
+                $yt_error['code']      = 408;
+                $yt_error['reason']    = $yt_resp->get_error_message();
+                $yt_error['timestamp'] = strtotime('now');
+                if ( ! empty( $apiTestKey ) ) {
+                    return $yt_error;
+                }
+                lyte_ytapi_set_backoff( $vid, 408 );
+            } else if ( 200 !== (int) wp_remote_retrieve_response_code( $yt_resp ) ) {
+                // fork: any non-200 is an error; it is not cached as "empty video" for 2 months any more.
+                $yt_resp_array         = (array) json_decode( wp_remote_retrieve_body( $yt_resp ), true );
+                $yt_error['code']      = (int) wp_remote_retrieve_response_code( $yt_resp );
+                $yt_error['reason']    = isset( $yt_resp_array['error']['errors'][0]['reason'] ) ? $yt_resp_array['error']['errors'][0]['reason'] : 'http ' . $yt_error['code'];
+                $yt_error['timestamp'] = strtotime('now');
+                if ( ! empty( $apiTestKey ) ) {
+                    return $yt_error;
+                }
+                if ( in_array( $yt_error['code'], array( 400, 403, 404 ), true ) ) {
+                    update_option( 'lyte_api_error', json_encode( $yt_error ) );
+                }
+                lyte_ytapi_set_backoff( $vid, $yt_error['code'] );
+            } else {
+                $yt_resp_array = (array) json_decode( wp_remote_retrieve_body( $yt_resp ), true );
+
                 // extract relevant data
-                // v3
-                if ( in_array( wp_remote_retrieve_response_code( $yt_resp ), array( 400, 403, 404 ) ) ) {
-                    $yt_error['code']      = wp_remote_retrieve_response_code( $yt_resp );
-                    $yt_error['reason']    = $yt_resp_array['error']['errors'][0]['reason'];
-                    $yt_error['timestamp'] = strtotime('now');
-                    if ( empty( $apiTestKey ) ) {
-                        update_option('lyte_api_error', json_encode( $yt_error ) );
-                    } else {
-                        return $yt_error;
-                    }
+                if ($playlist) {
+                    $_thisLyte['title']         = 'Playlist: ' . esc_attr( sanitize_text_field( @$yt_resp_array['items'][0]['snippet']['title'] ) );
+                    $_thisLyte['thumbUrl']      = esc_url(@$yt_resp_array['items'][0]['snippet']['thumbnails']['high']['url']);
+                    $_thisLyte['HQthumbUrl']    = esc_url(@$yt_resp_array['items'][0]['snippet']['thumbnails']['maxres']['url']);
+                    $_thisLyte['dateField']     = sanitize_text_field( @$yt_resp_array['items'][0]['snippet']['publishedAt'] );
+                    $_thisLyte['duration']      = '';
+                    $_thisLyte['description']   = esc_attr(sanitize_text_field(@$yt_resp_array['items'][0]['snippet']['description']) );
+                    $_thisLyte['captions_data'] = 'false';
                 } else {
-                    if ($playlist) {
-                        $_thisLyte['title']         = 'Playlist: ' . esc_attr( sanitize_text_field( @$yt_resp_array['items'][0]['snippet']['title'] ) );
-                        $_thisLyte['thumbUrl']      = esc_url(@$yt_resp_array['items'][0]['snippet']['thumbnails']['high']['url']);
-                        $_thisLyte['HQthumbUrl']    = esc_url(@$yt_resp_array['items'][0]['snippet']['thumbnails']['maxres']['url']);
-                        $_thisLyte['dateField']     = sanitize_text_field( @$yt_resp_array['items'][0]['snippet']['publishedAt'] );
-                        $_thisLyte['duration']      = '';
-                        $_thisLyte['description']   = esc_attr(sanitize_text_field(@$yt_resp_array['items'][0]['snippet']['description']) );
-                        $_thisLyte['captions_data'] = 'false';
-                    } else {
-                        $_thisLyte['title']         = esc_attr( sanitize_text_field( @$yt_resp_array['items'][0]['snippet']['title'] ) );
-                        $_thisLyte['thumbUrl']      = esc_url( @$yt_resp_array['items'][0]['snippet']['thumbnails']['high']['url'] );
-                        $_thisLyte['HQthumbUrl']    = esc_url( @$yt_resp_array['items'][0]['snippet']['thumbnails']['maxres']['url'] );
-                        $_thisLyte['dateField']     = sanitize_text_field( @$yt_resp_array['items'][0]['snippet']['publishedAt'] );
-                        $_thisLyte['duration']      = sanitize_text_field( @$yt_resp_array['items'][0]['contentDetails']['duration'] );
-                        $_thisLyte['description']   = esc_attr(sanitize_text_field( @$yt_resp_array['items'][0]['snippet']['description'] ) );
-                        $_thisLyte['captions_data'] = sanitize_text_field( @$yt_resp_array['items'][0]['contentDetails']['caption'] );
-                    }
+                    $_thisLyte['title']         = esc_attr( sanitize_text_field( @$yt_resp_array['items'][0]['snippet']['title'] ) );
+                    $_thisLyte['thumbUrl']      = esc_url( @$yt_resp_array['items'][0]['snippet']['thumbnails']['high']['url'] );
+                    $_thisLyte['HQthumbUrl']    = esc_url( @$yt_resp_array['items'][0]['snippet']['thumbnails']['maxres']['url'] );
+                    $_thisLyte['dateField']     = sanitize_text_field( @$yt_resp_array['items'][0]['snippet']['publishedAt'] );
+                    $_thisLyte['duration']      = sanitize_text_field( @$yt_resp_array['items'][0]['contentDetails']['duration'] );
+                    $_thisLyte['description']   = esc_attr(sanitize_text_field( @$yt_resp_array['items'][0]['snippet']['description'] ) );
+                    $_thisLyte['captions_data'] = sanitize_text_field( @$yt_resp_array['items'][0]['contentDetails']['caption'] );
                 }
 
                 // try to ensure description is never empty to avoid Google structured data test tool complaining about it missing.
@@ -565,6 +623,89 @@ function lyte_get_YT_resp( $vid, $playlist=false, $cachekey='', $apiTestKey='', 
             }
     }
     return $_thisLyte;
+}
+
+/** fork: decode a cached YT response (gzip + base64 + json), an unreadable entry counts as "not cached". */
+function lyte_decode_cache( $raw ) {
+    $_decoded = @gzuncompress( (string) base64_decode( (string) $raw ) );
+    $_decoded = ( false === $_decoded ) ? null : json_decode( $_decoded, true );
+    return is_array( $_decoded ) ? $_decoded : array();
+}
+
+/** fork: did the YT API fail recently, for everything or for this video? */
+function lyte_ytapi_in_backoff( $vid ) {
+    return ( false !== get_transient( 'lyte_api_backoff' ) || false !== get_transient( 'lyte_err_' . md5( $vid ) ) );
+}
+
+/**
+ * fork: remember a failed YT API call so it is not repeated on every page view.
+ * 400/404 concern one video (30 min), 403 (key/quota) blocks all calls for 30 min,
+ * timeouts and other errors (429, 5xx) block all calls for 5 min.
+ */
+function lyte_ytapi_set_backoff( $vid, $code ) {
+    $_per_video = in_array( $code, array( 400, 404 ), true );
+    $_ttl       = ( $_per_video || 403 === $code ) ? 30 * MINUTE_IN_SECONDS : 5 * MINUTE_IN_SECONDS;
+
+    /** API: filter hook to change how long API errors are remembered, 0 to disable. */
+    $_ttl = (int) apply_filters( 'lyte_ytapi_error_gracetime', $_ttl, $code, $vid );
+    if ( $_ttl < 1 ) {
+        return;
+    }
+
+    set_transient( $_per_video ? 'lyte_err_' . md5( $vid ) : 'lyte_api_backoff', $code, $_ttl );
+}
+
+/** fork: WP-Cron callback, refreshes the expired YT data of one video of one post. */
+function lyte_refresh_yt_cache( $refresh_post_id, $vid, $playlist = false ) {
+    global $postID, $cachekey, $toCache_index;
+
+    if ( ! get_post( (int) $refresh_post_id ) ) {
+        return;
+    }
+
+    $postID        = (int) $refresh_post_id;
+    $cachekey      = '_lyte_' . $vid;
+    $toCache_index = array();
+    $_before       = get_post_meta( $postID, $cachekey, true );
+    lyte_get_YT_resp( $vid, (bool) $playlist, $cachekey, '', false, true );
+
+    // refresh failed (API error or backoff): keep the old data and try again in a day,
+    // so page views do not keep scheduling refreshes in the meantime.
+    $_old_data = empty( $_before ) ? array() : lyte_decode_cache( $_before );
+    if ( ! empty( $_old_data ) && $_before === get_post_meta( $postID, $cachekey, true ) ) {
+        $_gracetime                   = apply_filters( 'lyte_ytapi_cache_gracetime', 2 * 30 * 24 * 60 * 60 );
+        $_old_data['lyte_date_added'] = time() - $_gracetime + DAY_IN_SECONDS;
+        update_post_meta( $postID, $cachekey, base64_encode( gzcompress( json_encode( $_old_data ) ) ) );
+    }
+}
+
+/**
+ * fork: URL of a locally cached thumbnail.
+ *
+ * Default is the lyteCache.php proxy as before. With define( 'LYTE_STATIC_THUMBS', true ); in wp-config.php
+ * (or the lyte_filter_static_thumb filter) a thumbnail that is already in the cache is linked as a static
+ * file, so the webserver/ CDN serves it without PHP. Not used with the hotlink-protection cookie check.
+ */
+function lyte_local_thumb_url( $thumbUrl ) {
+    $_proxy_url = plugins_url( 'lyteCache.php?origThumbUrl=' . urlencode( $thumbUrl ), __FILE__ );
+
+    if ( ! apply_filters( 'lyte_filter_static_thumb', defined( 'LYTE_STATIC_THUMBS' ) && LYTE_STATIC_THUMBS ) || apply_filters( 'lyte_filter_local_thumb_doublecheck', false ) ) {
+        return $_proxy_url;
+    }
+
+    // same normalisation and file name as in lyteCache.php.
+    $_orig_url  = ( 0 === strpos( $thumbUrl, '//' ) ) ? 'https:' . $thumbUrl : $thumbUrl;
+    $_file      = md5( $_orig_url ) . '.jpg';
+    $_path      = WP_CONTENT_DIR . '/cache/lyteCache/' . $_file;
+    $_lifetime  = defined( 'LYTE_CACHE_THUMB_LIFETIME' ) ? LYTE_CACHE_THUMB_LIFETIME : 7 * DAY_IN_SECONDS;
+    $_file_time = is_file( $_path ) ? filemtime( $_path ) : 0;
+
+    if ( $_file_time && $_file_time + $_lifetime >= time() ) {
+        return content_url( 'cache/lyteCache/' . $_file ) . '?v=' . $_file_time;
+    }
+
+    // not cached yet or due for a refresh: the proxy fetches and stores it.
+    return $_proxy_url;
 }
 
 /* only add js/css once and only if needed */
@@ -699,7 +840,7 @@ function lyte_rm_cache() {
                     break;
                 }
             }
-            update_option( 'lyte_cache_index', json_encode( $lyte_posts ) );
+            update_option( 'lyte_cache_index', json_encode( $lyte_posts ), false );
         }
 
         // and the widget cache which isn't in post_meta
@@ -850,8 +991,19 @@ function lyte_plugin_init() {
 	$plugin_dir = basename( dirname( __FILE__ ) ) . '/languages';
 	load_plugin_textdomain( 'wp-youtube-lyte', null, $plugin_dir );
 	init_settings();
-	lytecache_doublecheck_activator();
+
+	// fork: on the frontend only check the marker files when the cache dir is gone,
+	// the full check runs on every admin request (so also right after saving the settings).
+	if ( ! defined( 'LYTE_CACHE_DIR' ) ) {
+		define( 'LYTE_CACHE_DIR', WP_CONTENT_DIR . '/cache/lyteCache' );
+	}
+	if ( is_admin() || ! file_exists( LYTE_CACHE_DIR . '/index.html' ) ) {
+		lytecache_doublecheck_activator();
+	}
 }
+
+/** fork: refresh of expired YouTube data happens in WP-Cron, not in the page view. */
+add_action( 'lyte_refresh_yt_cache', 'lyte_refresh_yt_cache', 10, 3 );
 
 /** hooking it all up to wordpress */
 if ( is_admin() ) {

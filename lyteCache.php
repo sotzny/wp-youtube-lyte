@@ -73,12 +73,31 @@ if ( strpos( $origThumbURL, 'http' ) !== 0 && strpos( $origThumbURL, '//' ) === 
     $origThumbURL = 'https:' . $origThumbURL;
 }
 
-$localThumb = LYTE_CACHE_DIR . '/' . md5( $origThumbURL ) . '.jpg';
-$expiryTime = filemtime( $localThumb ) + 3 * 24 * 60 * 60; // images can be cached for 3 days.
-$now        = time();
+// fork: how long a cached thumbnail is used before it is fetched again, default 7 days (was 3).
+if ( ! defined( 'LYTE_CACHE_THUMB_LIFETIME' ) ) {
+    define( 'LYTE_CACHE_THUMB_LIFETIME', 7 * 24 * 60 * 60 );
+}
 
-if ( ! file_exists( $localThumb ) || $lyte_thumb_dontsave || ( file_exists( $localThumb ) && $expiryTime < $now ) ) {
+$localThumb  = LYTE_CACHE_DIR . '/' . md5( $origThumbURL ) . '.jpg';
+$now         = time();
+$thumbCached = is_file( $localThumb );
+$thumbFresh  = ( $thumbCached && filemtime( $localThumb ) + LYTE_CACHE_THUMB_LIFETIME >= $now );
+
+// fork: a fresh cached thumbnail the client already has needs no file read at all.
+if ( $thumbFresh && ! $lyte_thumb_dontsave && lyte_thumb_not_modified( filemtime( $localThumb ) ) ) {
+    header( 'HTTP/1.1 304 Not Modified' );
+    exit;
+}
+
+if ( ! $thumbFresh || $lyte_thumb_dontsave ) {
     $thumbContents = lyte_get_thumb( $origThumbURL );
+
+    if ( $thumbContents == '' && $thumbCached && ! $lyte_thumb_dontsave ) {
+        // fork: refetch failed but there is an old copy; keep serving it and only retry in an hour
+        // instead of making every visitor wait for the YouTube timeout.
+        @touch( $localThumb, $now - LYTE_CACHE_THUMB_LIFETIME + 3600 );
+        clearstatcache( true, $localThumb );
+    }
 
     if ( $thumbContents != '' && ! $lyte_thumb_dontsave ) {
         // save file but immediately check if it is a jpeg and delete if not.
@@ -109,16 +128,17 @@ if ( $thumbContents != '') {
 }
 
 function lyte_output_image( $thumbContents, $contentType = 'image/jpeg' ) {
-    global $lyte_thumb_error, $lyte_thumb_report_err;
+    global $lyte_thumb_error, $lyte_thumb_report_err, $localThumb;
 
     if ( $lyte_thumb_error !== '' && $lyte_thumb_report_err ) {
         header('X-lyte-error:  '.$lyte_thumb_error);
     }
 
-    $modTime = filemtime( $localThumb );
+    // fork: $localThumb was not in scope here, so Last-Modified was always 1970 and a 304 never happened.
+    $modTime = ( 'image/jpeg' === $contentType && ! empty( $localThumb ) && is_file( $localThumb ) ) ? filemtime( $localThumb ) : time();
 
     date_default_timezone_set( 'UTC' );
-    $modTimeMatch = ( isset( $_SERVER['HTTP_IF_MODIFIED_SINCE'] ) && strtotime( $_SERVER['HTTP_IF_MODIFIED_SINCE'] ) === $modTime );
+    $modTimeMatch = ( 'image/jpeg' === $contentType && lyte_thumb_not_modified( $modTime ) );
 
     if ( $modTimeMatch ) {
         header( 'HTTP/1.1 304 Not Modified' );
@@ -143,6 +163,10 @@ function lyte_output_image( $thumbContents, $contentType = 'image/jpeg' ) {
 /*
  * helper functions
  */
+function lyte_thumb_not_modified( $modTime ) {
+    return ( isset( $_SERVER['HTTP_IF_MODIFIED_SINCE'] ) && $modTime && strtotime( $_SERVER['HTTP_IF_MODIFIED_SINCE'] ) === $modTime );
+}
+
 function is_jpeg( $in ) {
     // reliable checks based on exif/ mime type.
     if ( function_exists( 'exif_imagetype' ) && exif_imagetype( $in ) === IMAGETYPE_JPEG ) {
