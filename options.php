@@ -87,8 +87,8 @@ function lyte_admin_api_error(){
     $yt_error = json_decode( get_option( 'lyte_api_error' ), 1 );
     echo '<div class="error"><p>';
     _e( 'WP YouTube Lyte got the following error back from the YouTube API: ', 'wp-youtube-lyte' );
-    echo '<strong>' . $yt_error['reason'] . '</strong>';
-    echo ' (' . date('r', $yt_error['timestamp'] ) . ').';
+    echo '<strong>' . esc_html( isset( $yt_error['reason'] ) ? $yt_error['reason'] : '' ) . '</strong>';
+    echo ' (' . esc_html( date( 'r', isset( $yt_error['timestamp'] ) ? (int) $yt_error['timestamp'] : time() ) ) . ').';
     echo '</a>.</p></div>';
     update_option( 'lyte_api_error', '' );
 }
@@ -400,7 +400,11 @@ function lyte_settings_page() {
 add_action( 'wp_ajax_lyte_check_yt_api_key', 'lyte_check_yt_api_key_callback' );
 function lyte_check_yt_api_key_callback() {
     check_ajax_referer( 'lyte_check_api_key', 'lyte_nonce' );
-    $api_key = ( esc_html( $_POST['lyte_yt_api_key'] ) === $_POST['lyte_yt_api_key'] ) ? $_POST['lyte_yt_api_key'] : '' ;
+    if ( ! current_user_can( 'manage_options' ) || ! isset( $_POST['lyte_yt_api_key'] ) || ! is_string( $_POST['lyte_yt_api_key'] ) ) {
+        wp_die( -1, 403 );
+    }
+    // fork: an API key only has these characters, nothing else may end up in the request URL.
+    $api_key = preg_match( '/^[A-Za-z0-9_-]{10,98}$/', $_POST['lyte_yt_api_key'] ) ? $_POST['lyte_yt_api_key'] : '';
 
     // use random video to make sure a cache is not spoiling things
     $vidToCheck   = array('ZmnZHudtzXg', '2_7oQcAkyl8', 'nOvv80wkSgI', 'pBCt5nfsZ30', 'KHw7gdJ14uQ', 'qJ_PMvjmC6M', 'DVwHCGAr_OE', 'LtOGa5M8AuU', 'VHO9uZX9FNU' );
@@ -426,7 +430,7 @@ function lyte_check_yt_api_key_callback() {
                     echo $all_but_one;
                     _e( 'be valid, but restricted to an IP-address which is not your server\'s.', 'wp-youtube-lyte' );
                     _e( 'Try changing the allowed IP for your API key to include this one: ', 'wp-youtube-lyte' );
-                    echo $_SERVER["SERVER_ADDR"];
+                    echo esc_html( isset( $_SERVER['SERVER_ADDR'] ) ? $_SERVER['SERVER_ADDR'] : '' );
                     break;
                 case 'keyExpired':
                     echo $all_but_one;

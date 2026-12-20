@@ -11,7 +11,7 @@ Fork von [WP YouTube Lyte](https://wordpress.org/plugins/wp-youtube-lyte/) von F
 |---|---|
 | Basis-Commit (futtta/wp-youtube-lyte, `main`) | `d9bbfc0` (2026-12-14, 1.7.33-github) |
 | WordPress.org-Release zum Zeitpunkt des Forks | 1.7.32 |
-| Fork-Version | 1.7.33-sotzny.1 |
+| Fork-Version | 1.7.33-sotzny.2 |
 
 Beim Übernehmen neuer Upstream-Stände diese Tabelle mitpflegen.
 
@@ -48,3 +48,32 @@ Beim Übernehmen neuer Upstream-Stände diese Tabelle mitpflegen.
 - Optional: `define( 'LYTE_STATIC_THUMBS', true );` in `wp-config.php` (oder Filter `lyte_filter_static_thumb`) verlinkt bereits
   gecachte Thumbnails direkt als statische Datei unter `wp-content/cache/lyteCache/`, ohne PHP. Standard ist aus, weil ein
   Seiten-Cache dann auf Dateien zeigen kann, die inzwischen gelöscht wurden (z. B. nach „Cache leeren“).
+
+## Security-Härtung (1.7.33-sotzny.2)
+
+**Thumbnail-Proxy (`lyteCache.php`, ohne Login erreichbar)**
+
+- Ist „Thumbnails lokal cachen“ aus, legt das Plugin `localThumbsDisabled.txt` im Cache-Verzeichnis an und der Proxy tut nichts mehr.
+  Vorher ließ er sich mit einem selbst gesetzten Cookie `lyteCookie` trotzdem als Proxy mit Plattenablage benutzen.
+- Nur noch `https://<youtube-domain>/vi/<id>/<name>.jpg`, ohne Query-String, Fragment, Userinfo, Port, Backslash oder Steuerzeichen.
+  Damit lässt sich ein Bild nicht mehr unter beliebig vielen URLs anfordern und ablegen, und PHP und curl können sich nicht über den Host uneinig sein.
+- curl nur per HTTPS, ohne Redirects, maximal 5 MB; der `file_get_contents`-Fallback folgt ebenfalls keinen Redirects.
+- Als `image/jpeg` wird nur ausgeliefert, was mit der JPEG-Signatur beginnt; dazu `X-Content-Type-Options: nosniff`.
+
+**Backend**
+
+- API-Fehlermeldung in der Admin-Notice wird escaped ausgegeben.
+- AJAX-Test des API-Keys prüft zusätzlich `manage_options` und lässt nur `[A-Za-z0-9_-]` als Key zu.
+
+**Ausgabe**
+
+- Widget: Video-ID, Start, `enablejsapi`, Thumbnail-URL und DOM-IDs werden validiert bzw. escaped (vorher ungefiltert aus der Widget-URL),
+  außerdem ein PHP-8-Fehler bei `enablejsapi` behoben.
+- `duration` und `uploadDate` aus der YouTube-API werden bei der Ausgabe escaped.
+
+**Offen (bewusst nicht geändert)**
+
+- Bei aktivem lokalen Thumbnail-Cache kann weiterhin jeder für beliebige Video-IDs Thumbnails anfordern, die dann abgelegt werden.
+  Wirklich schließen lässt sich das nur mit signierten Proxy-URLs oder einem Rate-Limit am Webserver für `lyteCache.php`.
+- Die Einstellungsseite lädt ein Banner von `misc.optimizingmatters.com` und einen Feed von Feedburner (durch `wp_kses_post` gefiltert).
+  Abschalten: `add_filter( 'wp-youtube-lyte_settingsscreen_remotehttp', '__return_false' );`

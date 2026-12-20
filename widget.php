@@ -45,6 +45,15 @@ class WYLWidget extends WP_Widget {
             }
         }
 
+        // fork: nothing to show without a video or playlist ID, and the ID only has these characters.
+        if ( ! isset( $WYLid ) ) {
+            return;
+        }
+        $WYLid = preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $WYLid );
+        if ( '' === $PLClass ) {
+            $WYLthumb = 'https://img.youtube.com/vi/' . $WYLid . '/hqdefault.jpg';
+        }
+
         // do we have to serve the thumbnail from local cache?
         if ( get_option( 'lyte_local_thumb', '0' ) === '1' ) {
                 $WYLthumb = lyte_local_thumb_url( $WYLthumb );
@@ -53,16 +62,16 @@ class WYLWidget extends WP_Widget {
         // filter to alter the thumbnail
         $WYLthumb = apply_filters( 'lyte_filter_widget_thumb', $WYLthumb, $WYLid );
 
-        if ( isset( $WYLarr['start'] ) ) $qsa = '&amp;start=' . $WYLarr['start'];
+        if ( isset( $WYLarr['start'] ) && is_scalar( $WYLarr['start'] ) ) $qsa = '&amp;start=' . absint( $WYLarr['start'] );
         if ( isset( $WYLarr['enablejsapi'] ) ) {
             $urlArr = parse_url($lyteSettings['path'] );
-            $origin = $urlArr[scheme] . '://' . $urlArr[host];
-            $qsa   .= '&amp;enablejsapi=' . $WYLarr['enablejsapi'] . '&amp;origin=' . $origin;
+            $origin = $urlArr['scheme'] . '://' . $urlArr['host'];
+            $qsa   .= '&amp;enablejsapi=' . ( '1' === $WYLarr['enablejsapi'] ? '1' : '0' ) . '&amp;origin=' . $origin;
         }
 
         if ( ! empty( $qsa ) ) {
             $esc_arr  = array('&' => '\&', '?' => '\?', '=' => '\=');
-            $qsaClass = ' qsa_' . strtr( $qsa, $esc_arr );
+            $qsaClass = ' qsa_' . esc_attr( strtr( $qsa, $esc_arr ) );
         } else {
             $qsaClass = '';
         }
@@ -72,7 +81,7 @@ class WYLWidget extends WP_Widget {
         ?>
         <?php echo $before_widget; ?>
         <?php if ( $WYLtitle ) echo $before_title . $WYLtitle . $after_title; ?>
-        <div class="lyte-wrapper<?php echo $wrapperClass; ?>" style="width:<?php echo $wSize[$WYLsize]['w']; ?>px; height:<?php echo $wHeight; ?>px; min-width:200px; max-width:100%;"><div class="lyMe<?php echo $PLClass; echo $audioClass; echo $qsaClass; ?>" id="<?php echo $WYL_dom_id; ?>"><div id="lyte_<?php echo $WYLid; ?>" data-src="<?php echo $WYLthumb;?>" class="pL"><div class="play"></div><div class="ctrl"><div class="Lctrl"></div></div></div></div><noscript><a href="https://youtu.be/<?php echo $WYLid;?>"><img src="<?php echo $WYLthumb; ?>" alt="" /></a></noscript></div>
+        <div class="lyte-wrapper<?php echo $wrapperClass; ?>" style="width:<?php echo (int) $wSize[$WYLsize]['w']; ?>px; height:<?php echo (int) $wHeight; ?>px; min-width:200px; max-width:100%;"><div class="lyMe<?php echo $PLClass; echo $audioClass; echo $qsaClass; ?>" id="<?php echo esc_attr( $WYL_dom_id ); ?>"><div id="lyte_<?php echo esc_attr( $WYLid ); ?>" data-src="<?php echo esc_url( $WYLthumb ); ?>" class="pL"><div class="play"></div><div class="ctrl"><div class="Lctrl"></div></div></div></div><noscript><a href="https://youtu.be/<?php echo esc_attr( $WYLid ); ?>"><img src="<?php echo esc_url( $WYLthumb ); ?>" alt="" /></a></noscript></div>
         <div><?php echo $WYLtext ?></div>
         <?php echo $after_widget; ?>
         <?php

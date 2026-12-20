@@ -4,7 +4,7 @@ Plugin Name: WP YouTube Lyte
 Plugin URI: http://blog.futtta.be/wp-youtube-lyte/
 Description: Lite and accessible YouTube audio and video embedding.
 Author: Frank Goossens (futtta)
-Version: 1.7.33-sotzny.1
+Version: 1.7.33-sotzny.2
 Update URI: https://github.com/sotzny/wp-youtube-lyte
 Author URI: http://blog.futtta.be/
 Text Domain: wp-youtube-lyte
@@ -15,7 +15,7 @@ Text Domain: wp-youtube-lyte
 if ( ! defined( 'ABSPATH' ) ) exit;
 
 $debug           = false;
-$lyte_version    = '1.7.33-sotzny.1';
+$lyte_version    = '1.7.33-sotzny.2';
 $lyte_db_version = get_option( 'lyte_version', 'none' );
 
 /** have we updated? */
@@ -394,7 +394,7 @@ function lyte_parse( $the_content, $doExcerpt = false ) {
                 $lytetemplate = '<a href="' . $postURL . '"><img src="' . $thumbUrl . '" alt="YouTube Video"></a>' . $textLink;
                 $templateType = 'feed';
             } elseif ( $audio !== true && $plClass !== " playlist" && $lyteSettings['microdata'] === "1" && $noMicroData !== "1" ) {
-                $lytetemplate = $wrapper . '<div class="lyMe' . $audioClass . $hidefClass . $plClass . $qsaClass . '" id="WYL_' . $vid . '" itemprop="video" itemscope itemtype="https://schema.org/VideoObject"><div><meta itemprop="thumbnailUrl" content="' . $thumbUrl . '" /><meta itemprop="embedUrl" content="https://www.youtube.com/embed/' . $vid . '" /><meta itemprop="duration" content="' . $yt_resp_array['duration'] . '" /><meta itemprop="uploadDate" content="' . $yt_resp_array["dateField"] . '" /></div>' . $captionsMeta. '<div id="lyte_' . $vid . '" data-src="' . $thumbUrl . '" class="pL'.($lyteSettings['lyte_use_internal_lazyloader'] ? " wyl-lazy" : "").'"><div class="tC' . $titleClass . '"><div class="tT" itemprop="name">' . $yt_resp_array["title"] . '</div></div><button tabindex="0" class="play" aria-label="Play video"></button><div class="ctrl"><div class="Lctrl"></div><div class="Rctrl"></div></div></div>' . $noscript . '<meta itemprop="description" content="' . $yt_resp_array["description"] . '"></div></div>' . $lytelinks_txt;
+                $lytetemplate = $wrapper . '<div class="lyMe' . $audioClass . $hidefClass . $plClass . $qsaClass . '" id="WYL_' . $vid . '" itemprop="video" itemscope itemtype="https://schema.org/VideoObject"><div><meta itemprop="thumbnailUrl" content="' . $thumbUrl . '" /><meta itemprop="embedUrl" content="https://www.youtube.com/embed/' . $vid . '" /><meta itemprop="duration" content="' . esc_attr( $yt_resp_array['duration'] ) . '" /><meta itemprop="uploadDate" content="' . esc_attr( $yt_resp_array["dateField"] ) . '" /></div>' . $captionsMeta. '<div id="lyte_' . $vid . '" data-src="' . $thumbUrl . '" class="pL'.($lyteSettings['lyte_use_internal_lazyloader'] ? " wyl-lazy" : "").'"><div class="tC' . $titleClass . '"><div class="tT" itemprop="name">' . $yt_resp_array["title"] . '</div></div><button tabindex="0" class="play" aria-label="Play video"></button><div class="ctrl"><div class="Lctrl"></div><div class="Rctrl"></div></div></div>' . $noscript . '<meta itemprop="description" content="' . $yt_resp_array["description"] . '"></div></div>' . $lytelinks_txt;
                 $templateType = 'postMicrodata';
             } else {
                 $lytetemplate = $wrapper . '<div class="lyMe' . $audioClass . $hidefClass . $plClass . $qsaClass . '" id="WYL_' . $vid . '"><div id="lyte_' . $vid . '" data-src="' . $thumbUrl . '" class="pL'.($lyteSettings['lyte_use_internal_lazyloader'] ? " wyl-lazy" : "").'">';
@@ -973,6 +973,17 @@ function lytecache_doublecheck_activator() {
     } elseif ( file_exists( $_doublecheck_activator_file ) ) {
         // file exists but not needed (any more), delete it.
         @unlink( $_doublecheck_activator_file );
+    }
+
+    // fork: with local thumbnail caching off lyteCache.php must do nothing at all; the cookie check above
+    // is no protection (anyone can send that cookie), this marker is.
+    $_local_thumbs_disabled_file = LYTE_CACHE_DIR . '/localThumbsDisabled.txt';
+    if ( get_option( 'lyte_local_thumb', '0' ) !== '1' ) {
+        if ( ! file_exists( $_local_thumbs_disabled_file ) ) {
+            @file_put_contents( $_local_thumbs_disabled_file, 'This file tells lyteCache.php that local thumbnail caching is switched off, so it will not fetch or serve anything.' );
+        }
+    } elseif ( file_exists( $_local_thumbs_disabled_file ) ) {
+        @unlink( $_local_thumbs_disabled_file );
     }
 
     $_disable_thumb_fallback_file = LYTE_CACHE_DIR . '/disableThumbFallback.txt';

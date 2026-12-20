@@ -50,7 +50,7 @@ if ( array_key_exists( 'reportErr', $_GET ) ) {
 /*
  * step 2: check if it is safe to serve from cache and redirect if not.
  */
-if ( ! file_exists( LYTE_CACHE_DIR ) || ( file_exists( LYTE_CACHE_DIR . '/doubleCheckLyteThumbnailCache.txt' ) && ! array_key_exists( 'lyteCookie', $_COOKIE ) ) ) {
+if ( ! file_exists( LYTE_CACHE_DIR ) || file_exists( LYTE_CACHE_DIR . '/localThumbsDisabled.txt' ) || ( file_exists( LYTE_CACHE_DIR . '/doubleCheckLyteThumbnailCache.txt' ) && ! array_key_exists( 'lyteCookie', $_COOKIE ) ) ) {
     // local thumbnail caching not on or no cookie found, redirect to original at youtube.
     $lyte_thumb_error = 'possible hotlinker/';
     lyte_thumb_fallback();
@@ -120,7 +120,7 @@ if ( $thumbContents == '' && ! $lyte_thumb_dontsave && file_exists( $localThumb 
     $lyte_thumb_error .= 'not from cache/ ';
 }
 
-if ( $thumbContents != '') {
+if ( $thumbContents != '' && 0 === strpos( $thumbContents, "\xFF\xD8\xFF" ) ) {
     lyte_output_image( $thumbContents );
 } else {
     $lyte_thumb_error .= 'no thumbContent/ ';
@@ -155,6 +155,7 @@ function lyte_output_image( $thumbContents, $contentType = 'image/jpeg' ) {
         header( 'Expires: ' . gmdate( 'D, d M Y H:i:s', time() + $expireTime ).' GMT' );
         header( 'Last-Modified: ' . gmdate( 'D, d M Y H:i:s', $modTime ) . ' GMT' );
         header( 'Content-Type: ' . $contentType );
+        header( 'X-Content-Type-Options: nosniff' );
         echo $thumbContents;
     }
     exit;
@@ -200,6 +201,12 @@ function lyte_get_thumb( $thumbUrl ) {
         curl_setopt( $curl, CURLOPT_RETURNTRANSFER, 1 );
         curl_setopt( $curl, CURLOPT_CONNECTTIMEOUT, 5 );
         curl_setopt( $curl, CURLOPT_TIMEOUT, 10 );
+        // fork: https only, never follow redirects, thumbnails are small.
+        if ( defined( 'CURLOPT_PROTOCOLS' ) && defined( 'CURLPROTO_HTTPS' ) ) {
+            curl_setopt( $curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS );
+        }
+        curl_setopt( $curl, CURLOPT_FOLLOWLOCATION, false );
+        curl_setopt( $curl, CURLOPT_MAXFILESIZE, 5 * 1024 * 1024 );
         $str = curl_exec( $curl );
         $err = curl_error( $curl );
 
@@ -224,12 +231,18 @@ function lyte_get_thumb( $thumbUrl ) {
 
     // if no curl or if curl error, fall back to file_get_contents()
     // using a stream context so the fallback also has a bounded timeout.
-    $ctx = stream_context_create( array( 'http' => array( 'timeout' => 10 ) ) );
+    $ctx = stream_context_create( array( 'http' => array( 'timeout' => 10, 'follow_location' => 0, 'max_redirects' => 0 ) ) );
     return file_get_contents( $thumbUrl, false, $ctx );
 }
 
 function get_origThumbURL() {
-    $invalid = false;
+    $invalid      = false;
+    $origThumbURL = '';
+
+    // fork: only a plain string is acceptable (origThumbUrl[]=... is not).
+    if ( ! array_key_exists( 'origThumbUrl', $_GET ) || ! is_string( $_GET['origThumbUrl'] ) ) {
+        $_GET['origThumbUrl'] = '';
+    }
 
     // if origThumbUrl has no scheme prepend it with "https:" (else filter_var fails).
     if ( 0 === strpos( $_GET['origThumbUrl'], '//' ) ) {
@@ -246,8 +259,17 @@ function get_origThumbURL() {
     // break URL in parts to investigate.
     $origThumbURL_parts = parse_url( $origThumbURL );
 
+    // fork: no userinfo, port, backslash, whitespace or control chars; those are where URL parsers
+    // (PHP's vs. curl's) can disagree about which host is meant.
+    if ( ! $invalid && ( ! is_array( $origThumbURL_parts ) || empty( $origThumbURL_parts['host'] ) || empty( $origThumbURL_parts['path'] ) || isset( $origThumbURL_parts['user'] ) || isset( $origThumbURL_parts['pass'] ) || isset( $origThumbURL_parts['port'] ) || preg_match( '/[\\\\\s\x00-\x1f\x7f]/', $origThumbURL ) ) ) {
+        $invalid = true;
+    }
+    if ( $invalid ) {
+        $origThumbURL_parts = array( 'host' => '', 'path' => '' );
+    }
+
     // make sure the thumbnail-domain is for youtube.
-    $origThumbDomain = $origThumbURL_parts['host'];
+    $origThumbDomain = strtolower( $origThumbURL_parts['host'] );
     if ( ! $invalid ) {
         $_needle_ok = false;
         foreach( array( 'ytimg.com','youtube.com','youtu.be' ) as $_needle ) {
@@ -268,6 +290,15 @@ function get_origThumbURL() {
     $origThumbPath = $origThumbURL_parts['path'];
     if ( ! $invalid && strpos( $origThumbPath, '.jpg' ) !== strlen( $origThumbPath ) - 4 ) {
         $invalid = true;
+    }
+
+    // fork: only real thumbnail paths (/vi/<id>/<name>.jpg) and never a query string or fragment,
+    // so one image can not be requested (and stored) under endless different URLs.
+    if ( ! $invalid && ! preg_match( '#^/vi/[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,40}\.jpg$#', $origThumbPath ) ) {
+        $invalid = true;
+    }
+    if ( ! $invalid ) {
+        $origThumbURL = 'https://' . $origThumbDomain . $origThumbPath;
     }
 
     // one of the above checks was not OK, so replace with fallback thumb URL (grey background).
