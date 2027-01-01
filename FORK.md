@@ -9,11 +9,13 @@ Fork von [WP YouTube Lyte](https://wordpress.org/plugins/wp-youtube-lyte/) von F
 
 | | Stand |
 |---|---|
-| Basis-Commit (futtta/wp-youtube-lyte, `main`) | `d9bbfc0` (2026-12-14, 1.7.33-github) |
-| WordPress.org-Release zum Zeitpunkt des Forks | 1.7.32 |
-| Fork-Version | 1.7.33-sotzny.2 |
+| Basis-Commit (futtta/wp-youtube-lyte, `main`) | `04e5752` (2026-12-23, 1.8.0-github) |
+| WordPress.org-Release, auf dem der Fork steht | 1.8.0 |
+| Fork-Version | 1.8.0-sotzny.1 |
 
 Beim Übernehmen neuer Upstream-Stände diese Tabelle mitpflegen.
+
+Verlauf: angelegt auf `d9bbfc0` (2026-12-14, 1.7.33-github, WordPress.org 1.7.32); am 2027-01-01 Upstream 1.8.0 (`04e5752`) per Merge übernommen.
 
 ## Releases
 
@@ -54,6 +56,20 @@ https://github.com/sotzny/wp-youtube-lyte/releases/latest/download/wp-youtube-ly
 - Optional: `define( 'LYTE_STATIC_THUMBS', true );` in `wp-config.php` (oder Filter `lyte_filter_static_thumb`) verlinkt bereits
   gecachte Thumbnails direkt als statische Datei unter `wp-content/cache/lyteCache/`, ohne PHP. Standard ist aus, weil ein
   Seiten-Cache dann auf Dateien zeigen kann, die inzwischen gelöscht wurden (z. B. nach „Cache leeren“).
+
+## Upstream 1.8.0 übernommen (1.8.0-sotzny.1)
+
+Von Upstream kommen YouTube Shorts (`/shorts/`-Links und hochformatige iframes werden als Hochformat-Player ausgegeben),
+der Videotitel als `title` am iframe, ein FAQ-Eintrag und „Tested up to 7.2“. Beim Zusammenführen bewusst anders als Upstream:
+
+- `lyteCache.php`: Die strengere URL-Prüfung des Forks bleibt, Upstreams eigene Backslash-/Userinfo-Prüfung ist darin enthalten.
+  Übernommen wurde, dass `origThumbUrl` nicht mehr ein zweites Mal dekodiert wird (`urldecode()` entfällt).
+- `lyte_get_YT_resp`: Upstream belegt die Ergebnis-Schlüssel nur noch direkt vor dem Auswerten einer erfolgreichen API-Antwort vor.
+  Im Fork kann die Funktion auch mit leerem oder altem Cache zurückkehren (Backoff, Fehler, Hintergrund-Refresh), deshalb bleibt die
+  Schleife am Funktionsende, die fehlende Schlüssel ergänzt.
+- `lyte/lyte.js`, `lyte/lyte-min.js`: Der Titel wird vor dem Einsetzen in den iframe-HTML-String escaped (`"` und `<`). Upstream setzt ihn roh ein;
+  das geht nur gut, solange der Titel serverseitig doppelt kodiert ankommt. `lyte-min.js` wurde dafür von Hand angepasst und ist nicht
+  mehr identisch mit Upstreams Minifikat.
 
 ## Security-Härtung (1.7.33-sotzny.2)
 

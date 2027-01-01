@@ -251,7 +251,7 @@ function get_origThumbURL() {
 
     // get thumbnail-url from request.
     if ( array_key_exists( 'origThumbUrl', $_GET ) && $_GET['origThumbUrl'] !== '' && 0 === strpos( $_GET['origThumbUrl'], 'https://' ) && false !== filter_var( $_GET['origThumbUrl'], FILTER_VALIDATE_URL, FILTER_FLAG_PATH_REQUIRED ) ) {
-        $origThumbURL = urldecode( $_GET['origThumbUrl'] );
+        $origThumbURL = $_GET['origThumbUrl'];
     } else {
         $invalid = true;
     }
@@ -269,6 +269,7 @@ function get_origThumbURL() {
     }
 
     // make sure the thumbnail-domain is for youtube.
+    // (upstream 1.8.0 added its own backslash/credentials check here; the fork's check above already covers it.)
     $origThumbDomain = strtolower( $origThumbURL_parts['host'] );
     if ( ! $invalid ) {
         $_needle_ok = false;

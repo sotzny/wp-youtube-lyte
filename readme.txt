@@ -5,8 +5,8 @@ Donate link: http://blog.futtta.be/2013/10/21/do-not-donate-to-me/
 License: GPLv3
 License URI: [https://www.gnu.org/licenses/gpl-3.0.html](https://www.gnu.org/licenses/gpl-3.0.html)
 Requires at least: 6.0
-Tested up to: 7.0
-Stable tag: 1.7.32
+Tested up to: 7.2
+Stable tag: 1.8.0
 
 High performance YouTube video, playlist and audio-only embeds which don't slow down your blog and offer optimal accessibility.
 
@@ -138,12 +138,23 @@ This will have WP YouTube Lyte set (in JavaScript in the HTML) and check (in the
 = I found a bug/ I would like a feature to be added! =
 Just tell me, I like the feedback! Use the [Contact-page on my blog](http://blog.futtta.be/contact/), [leave a comment in a post about wp-youtube-lyte](http://blog.futtta.be/tag/wp-youtube-lyte/) or [create a new topic on the wordpress.org forum](http://wordpress.org/tags/wp-youtube-lyte?forum_id=10#postform).
 
+= Can I change the position of the disclaimer to be an overlay above the video =
+Yes, see [this blogpost](https://blog.futtta.be/2026/12/21/how-to-change-wp-youtube-lyte-disclaimer-into-an-overlay/) with example CSS.
+
 = How you can help =
 * Tell me about bugs you think you've found and if you can't find any, [confirm it works with your version of WP on wordpress.org](http://wordpress.org/extend/plugins/wp-youtube-lyte/)
 * Ask me for a feature you would like to see added
 * [Rate my plugin on wordpress.org](http://wordpress.org/extend/plugins/wp-youtube-lyte/)
 
 == Changelog ==
+
+= 1.8.0 =
+* support for YouTube shorts (finally)
+* microdata now remains visible to Google (and others) on mobile as well (contributed by @Cooluck, big thanks!)
+* improvements to local thumbnail caching
+* Add vid title to the iframe as proposed by Mano.
+* added Aria-label to the play button
+* confirmed working with WordPress 7.2
 
 = 1.7.32 =
 * override some theme that add a border and/ or a transition to a button

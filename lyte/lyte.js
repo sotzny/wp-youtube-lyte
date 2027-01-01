@@ -94,15 +94,17 @@ ly.play = function(id) {
     mD="";
     if (tH.hasAttribute("itemscope")) {
 	iP=tH.querySelectorAll("[itemprop]");
-	for (var j = 0; j < iP.length; j += 1) {
-	    mE=d.createElement("meta");
-	    mE.setAttribute("itemprop", iP[j].getAttribute("itemprop"));
-	    mE.setAttribute("content", (iP[j].tagName === "META") ? iP[j].getAttribute("content") : iP[j].textContent);
-	    mD+=mE.outerHTML;
-	}
+        for (var j = 0; j < iP.length; j += 1) {
+            mE=d.createElement("meta");
+            mE.setAttribute("itemprop", iP[j].getAttribute("itemprop"));
+            mE.setAttribute("content", (iP[j].tagName === "META") ? iP[j].getAttribute("content") : iP[j].textContent);
+            mD+=mE.outerHTML;
+        }
     }
 
-    tH.innerHTML="<iframe id=\"iF_" + vid + "\" width=\"" + tH.clientWidth*2 + "\" height=\"" + aHgh + "\" src=\""+eU+"autoplay="+aP+"&amp;controls=1&amp;wmode=opaque&amp;rel=0&amp;egm=0&amp;iv_load_policy=3&amp;hd="+hidef+qsa+"\" frameborder=\"0\" style=\"" + aSt + "\" allow=\"autoplay\" allowfullscreen></iframe>"
+    // fork: the title goes into an HTML string below, so a quote in it must not be able to end the attribute.
+    var videoTitle = (tH.parentNode.getAttribute('title') || "Youtube Video Player").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    tH.innerHTML="<iframe id=\"iF_" + vid + "\" width=\"" + tH.clientWidth*2 + "\" height=\"" + aHgh + "\" title=\"" + videoTitle + "\" src=\""+eU+"autoplay="+aP+"&amp;controls=1&amp;wmode=opaque&amp;rel=0&amp;egm=0&amp;iv_load_policy=3&amp;hd="+hidef+qsa+"\" frameborder=\"0\" style=\"" + aSt + "\" allow=\"autoplay\" allowfullscreen></iframe>";
 
     if(typeof tH.firstChild.getAttribute('kabl')=="string") tH.innerHTML="Please check Karma Blocker's config.";
     if (mD !== "") tH.insertAdjacentHTML("beforeend", "<div>"+mD+"</div>");
